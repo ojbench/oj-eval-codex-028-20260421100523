@@ -20,8 +20,24 @@ int main() {
     cin.tie(nullptr);
 
     unordered_map<string, Student> mp;
-    vector<string> ranking; // names in current ranking order
-    unordered_map<string, int> pos; // name -> 1-based rank
+    vector<string> ranking; // names in current ranking order (last FLUSH/START)
+    unordered_map<string, int> pos; // name -> 1-based rank (last FLUSH/START)
+    // Live ordered set based on current scores; used to build ranking quickly on FLUSH
+    struct Cmp {
+        const unordered_map<string, Student>* pmp;
+        bool operator()(const string &a, const string &b) const {
+            if (a == b) return false;
+            const Student &A = pmp->at(a);
+            const Student &B = pmp->at(b);
+            if (A.avg_floor != B.avg_floor) return A.avg_floor > B.avg_floor;
+            for (int i = 0; i < 9; ++i) {
+                if (A.score[i] != B.score[i]) return A.score[i] > B.score[i];
+            }
+            return A.name < B.name;
+        }
+    };
+    Cmp cmp{&mp};
+    std::set<string, Cmp> live(cmp);
     bool started = false;
     string cmd;
     while (cin >> cmd) {
@@ -46,23 +62,12 @@ int main() {
             mp[name] = st;
         } else if (cmd == "START") {
             if (!started) {
-                // build initial ranking
+                // build live set and initial ranking
+                live.clear();
+                for (auto &kv : mp) live.insert(kv.first);
                 ranking.clear();
-                ranking.reserve(mp.size());
-                for (auto &kv : mp) {
-                    // ensure avg computed (already set on add)
-                    ranking.push_back(kv.first);
-                }
-                auto better = [&](const string &a, const string &b){
-                    const Student &A = mp[a];
-                    const Student &B = mp[b];
-                    if (A.avg_floor != B.avg_floor) return A.avg_floor > B.avg_floor;
-                    for (int i = 0; i < 9; ++i) {
-                        if (A.score[i] != B.score[i]) return A.score[i] > B.score[i];
-                    }
-                    return A.name < B.name;
-                };
-                sort(ranking.begin(), ranking.end(), better);
+                ranking.reserve(live.size());
+                for (const auto &name : live) ranking.push_back(name);
                 pos.clear();
                 pos.reserve(ranking.size()*2+1);
                 for (size_t i = 0; i < ranking.size(); ++i) pos[ranking[i]] = (int)i + 1;
@@ -76,28 +81,21 @@ int main() {
                 cout << "[Error]Update failed." << '\n';
                 continue;
             }
+            // Maintain live set order: erase old before mutation, then insert new
+            if (started) {
+                auto sit = live.find(name);
+                if (sit != live.end()) live.erase(sit);
+            }
             it->second.score[code] = sc;
             it->second.avg_floor = avg_floor_of(it->second.score);
+            if (started) live.insert(name);
             // ranking not auto-updated until FLUSH per statement
         } else if (cmd == "FLUSH") {
             if (!started) continue; // nothing to do until started
-            // rebuild ranking efficiently: sort names using comparator
-            auto better = [&](const string &a, const string &b){
-                const Student &A = mp[a];
-                const Student &B = mp[b];
-                if (A.avg_floor != B.avg_floor) return A.avg_floor > B.avg_floor;
-                for (int i = 0; i < 9; ++i) {
-                    if (A.score[i] != B.score[i]) return A.score[i] > B.score[i];
-                }
-                return A.name < B.name;
-            };
-            if (ranking.size() != mp.size()) {
-                // if ADD before START only, sizes match; safe rebuild
-                ranking.clear();
-                ranking.reserve(mp.size());
-                for (auto &kv : mp) ranking.push_back(kv.first);
-            }
-            sort(ranking.begin(), ranking.end(), better);
+            // rebuild ranking efficiently from live set order
+            ranking.clear();
+            ranking.reserve(live.size());
+            for (const auto &name : live) ranking.push_back(name);
             pos.clear();
             pos.reserve(ranking.size()*2+1);
             for (size_t i = 0; i < ranking.size(); ++i) pos[ranking[i]] = (int)i + 1;
@@ -130,4 +128,3 @@ int main() {
     }
     return 0;
 }
-
